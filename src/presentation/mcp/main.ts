@@ -12,7 +12,11 @@ async function main(): Promise<void> {
     process.stdout.write(`${VERSION}\n`);
     return;
   }
-  const app = compose(loadConfig());
+  const app: ReturnType<typeof compose> = compose(loadConfig(), {
+    onApprovalRequested: (humanId) => {
+      app.logger.info('approve login in the Thndr app', { humanId });
+    },
+  });
   const server = createMcpServer({
     version: VERSION,
     useCases: app.useCases,

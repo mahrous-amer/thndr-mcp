@@ -6,7 +6,11 @@ import { VERSION } from '../../version';
 import { runCli } from './cli';
 import { runLoginCommand } from './login-command';
 
-const app = compose(loadConfig());
+const app = compose(loadConfig(), {
+  onApprovalRequested: (humanId) => {
+    process.stderr.write(`Approve this login in the Thndr app (code ${humanId}).\n`);
+  },
+});
 const out = (text: string) => process.stdout.write(`${text}\n`);
 
 runCli(process.argv.slice(2), {

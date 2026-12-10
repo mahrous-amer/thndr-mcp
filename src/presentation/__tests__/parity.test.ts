@@ -20,6 +20,7 @@ const NOW = new Date('2026-03-01T10:00:00Z');
 const silent = { debug() {}, info() {}, warn() {}, error() {} };
 const COMI = '11111111-1111-4111-8111-111111111111';
 const HRHO = '22222222-2222-4222-8222-222222222222';
+const FUTURE_JWT = `x.${Buffer.from(JSON.stringify({ exp: 4102444800 })).toString('base64url')}.y`;
 
 /** One Firebase identity shared by every app instance (it lives in the same session file in reality). */
 function sharedIdentity() {
@@ -190,6 +191,11 @@ describe('MCP ↔ CLI parity (same use cases, same results)', () => {
   }
 
   const successCases: Case[] = [
+    {
+      tool: 'login_import_firebase_token',
+      args: { firebaseToken: FUTURE_JWT, timeoutSeconds: 0 },
+      argv: ['login-import-firebase-token', FUTURE_JWT, '--timeout-seconds', '0'],
+    },
     { tool: 'auth_status', args: {}, argv: ['auth-status'] },
     {
       tool: 'get_price_snapshot',

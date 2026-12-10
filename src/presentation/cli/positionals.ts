@@ -7,6 +7,7 @@ export const CLI_POSITIONALS: Readonly<Record<string, readonly string[]>> = {
   login_start: ['email'],
   login_verify_code: ['code'],
   login_import_session: ['cookieHeader'],
+  login_import_firebase_token: ['firebaseToken'],
   search_instruments: ['query'],
   get_instrument_details: ['symbol'],
   get_price_snapshot: ['symbols'],
