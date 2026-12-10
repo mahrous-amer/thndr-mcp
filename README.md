@@ -141,6 +141,11 @@ Without a browser on the machine (SSH, containers), use `thndr login` in a termi
 Accounts that only use Google/Apple sign-in can use `login_import_session` with the `Cookie` header of a logged-in
 `x.thndr.app` browser session.
 
+Alternatively, for Apple/Google accounts: sign in at https://x.thndr.app, open DevTools → Console and run
+`await firebase.auth().currentUser.getIdToken()`, then run `thndr login-import-firebase-token '<token>'` (or call the
+`login_import_firebase_token` tool from your MCP client) and approve the login on your phone. The token is only sent to Thndr while the
+command runs and is never stored; you paste it once because the session then refreshes itself.
+
 The session is stored in `~/.config/thndr-mcp/session.json` (mode `0600`). Delete it or call `logout` to end it.
 
 ## Use cases (MCP tools = CLI commands)
@@ -153,7 +158,7 @@ for Egypt, and US/UAE price history is closing prices only — so a tool asked f
 
 | Area | MCP tool names (CLI uses kebab-case) |
 | --- | --- |
-| Session | `auth_status`, `login_start`, `login_verify_code`, `login_request_approval`, `login_complete`, `login_import_session`, `logout` |
+| Session | `auth_status`, `login_start`, `login_verify_code`, `login_request_approval`, `login_complete`, `login_import_session`, `login_import_firebase_token`, `logout` |
 | Market data | `search_instruments`, `get_instrument_details`, `get_price_snapshot`, `get_price_history`, `get_market_depth`, `get_recent_trades`, `get_market_status`, `screen_market`, `get_screeners`, `get_index_constituents`, `get_peers`, `get_price_performance`, `get_financials`, `get_news`, `get_economic_indicators`, `get_markets`, `get_market_movers`, `get_trending`, `get_tags`, `get_tag_instruments`, `get_dividends` |
 | Portfolio | `get_account_summary`, `get_account_positions`, `get_position`, `get_account_orders`, `get_realized_returns`, `get_closed_trades`, `get_sell_journal`, `get_trading_metrics`, `get_account_activity`, `get_portfolio_allocation`, `get_portfolio_performance`, `get_savings` |
 | Engagement | `get_watchlists`, `get_watchlist`, `create_watchlist`, `edit_watchlist`, `delete_watchlist`, `get_alerts`, `get_alert`, `create_alert`, `update_alert`, `delete_alert`, `get_notifications`, `mark_notifications_read` |

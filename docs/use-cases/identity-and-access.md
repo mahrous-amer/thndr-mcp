@@ -207,6 +207,39 @@ sequenceDiagram
 - **Output:** `authenticated: true`, `accessTokenExpiresAt`.
 - **Thndr endpoints:** `POST web /auth/refresh`.
 
+## Log in with a Firebase ID token — `login_import_firebase_token` (`ImportFirebaseToken`)
+
+- **Use case:** `ImportFirebaseToken` (`Command`) in `src/application/identity/commands/import-firebase-token.ts`
+- **Invoke:** MCP `login_import_firebase_token {"firebaseToken": "…"}` · CLI `thndr login-import-firebase-token '<token>'`
+  (or `--firebase-token`)
+- **Goal:** log in when the account uses Apple/Google sign-in (no email OTP possible headlessly), without copying
+  cookies. The pasted Firebase ID token is held in memory only while the command runs (sent to Thndr to create the
+  approval, poll its status and exchange it) and is never stored. You paste it once: the resulting session then
+  refreshes on its own.
+- **Preconditions:** the user is logged in at `https://x.thndr.app` in a browser (Apple/Google) and copies the token
+  with DevTools → Console `await firebase.auth().currentUser.getIdToken()`; the user can approve the login on the
+  Thndr mobile app.
+- **Input:** `firebaseToken` (required; a Firebase ID token JWT, at least 20 characters), `timeoutSeconds` (optional,
+  default `60`, max `300`; how long to wait for the approval).
+- **Main flow:**
+  1. Parse the token and check it is not expired.
+  2. Request a device approval with it; the login code (`humanId`) is announced so the user can match it in the app.
+  3. Poll the approval status until approved or `timeoutSeconds` elapses.
+  4. Exchange the approval for a session (access token + refresh cookies), save it. The Firebase token is never stored.
+- **Alternative/error flows:**
+  - Token shorter than 20 characters or not a JWT → `INVALID_INPUT` / `VALIDATION_ERROR`.
+  - Token expired → `VALIDATION_ERROR` ("The Firebase ID token has expired. Copy a fresh one from the browser and
+    try again.").
+  - Not approved within `timeoutSeconds` (`pending`/`unknown`) → `authenticated: false` with a "Still waiting" message
+    and the `humanId`; approve in the app, then run the command again.
+  - `rejected` or `expired` → `authenticated: false` with that status; run the command again.
+  - `claimed` (already used) → `UPSTREAM_ERROR`; run the command again.
+  - Other Thndr error → `UPSTREAM_ERROR`.
+- **Output:** `status`, `authenticated`, `message`, `humanId`, and on success `accessTokenExpiresAt`,
+  `sessionExpiresAt`.
+- **Thndr endpoints:** `POST prod /auth-service/tokens/request`, `POST prod /auth-service/tokens/request/{id}/status`,
+  `POST web /auth/login`.
+
 ## Log out — `logout` (`Logout`)
 
 - **Use case:** `Logout` (`Command`) in `src/application/identity/commands/logout.ts`

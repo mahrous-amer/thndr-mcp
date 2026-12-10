@@ -51,6 +51,7 @@ business-rule codes such as `LOGIN_NOT_STARTED`, and `INTERNAL_ERROR` for anythi
 | `login_request_approval` | `thndr login-request-approval` | `RequestDeviceApproval` (`identity/commands/request-device-approval.ts`) | `POST prod /auth-service/tokens/request` | — |
 | `login_complete` | `thndr login-complete` | `CompleteLogin` (`identity/commands/complete-login.ts`) | `POST prod /auth-service/tokens/request/{id}/status` (polled), `POST web /auth/login` | — |
 | `login_import_session` | `thndr login-import-session <cookieHeader>` | `ImportSession` (`identity/commands/import-session.ts`) | `POST web /auth/refresh` | — |
+| `login_import_firebase_token` | `thndr login-import-firebase-token <firebaseToken>` | `ImportFirebaseToken` (`identity/commands/import-firebase-token.ts`) | `POST prod /auth-service/tokens/request`, `POST prod /auth-service/tokens/request/{id}/status`, `POST web /auth/login` | — |
 | `logout` | `thndr logout` | `Logout` (`identity/commands/logout.ts`) | `DELETE web /auth/logout` | — |
 | — (CLI only) | `thndr login` | guided composite: `GetAuthStatus` → `StartLogin` → `VerifyLoginCode` / `RequestDeviceApproval` → `CompleteLogin` | as the steps it runs | — |
 
