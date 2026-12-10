@@ -67,7 +67,7 @@ export function renderLoginPage(nonce: string): string {
   button.link:hover { color: var(--text); opacity: 1; }
   .qr { background: #fff; border-radius: 16px; padding: 14px; display: inline-block; margin: 24px 0 16px;
     border: 1px solid var(--outline); box-shadow: var(--glow); }
-  .qr svg { width: 216px; height: 216px; display: block; }
+  .qr img { width: 216px; height: 216px; display: block; }
   .request { display: inline-block; background: var(--pill); color: var(--on-pill); border-radius: 999px;
     padding: 4px 16px; font-weight: 700; font-size: 15px; margin-bottom: 12px; }
   .status { display: inline-flex; align-items: center; gap: 10px; color: var(--muted); font-size: 15px; margin: 0; }
@@ -97,7 +97,7 @@ export function renderLoginPage(nonce: string): string {
     .muted { font-size: 14px; }
     form { margin-top: 22px; }
     input.code { font-size: 22px; letter-spacing: 0.35em; }
-    .qr svg { width: min(216px, 62vw); height: min(216px, 62vw); }
+    .qr img { width: min(216px, 62vw); height: min(216px, 62vw); }
   }
 </style>
 </head>
@@ -184,7 +184,16 @@ export function renderLoginPage(nonce: string): string {
     if (state.step === 'code') $('code-sent').textContent = state.sent;
     if (state.step === 'approval') {
       $('approval-request').textContent = state.request ? 'Request ' + state.request : 'Login request';
-      if (qr !== state.qrSvg) { qr = state.qrSvg; $('approval-qr').innerHTML = state.qrSvg; }
+      if (qr !== state.qrSvg) {
+          qr = state.qrSvg;
+          const img = document.createElement('img');
+          img.src = 'data:image/svg+xml,' + encodeURIComponent(state.qrSvg);
+          img.alt = 'QR code — scan with your phone camera or the Thndr app';
+          img.width = 216;
+          img.height = 216;
+          const container = $('approval-qr');
+          container.replaceChildren(img);
+        }
       $('approval-status').textContent = state.notes.length ? state.notes[state.notes.length - 1] : 'Waiting for your approval…';
       $('approval-link').textContent = state.deepLink;
       $('approval-link').href = state.deepLink;
