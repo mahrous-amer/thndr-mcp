@@ -17,4 +17,6 @@ export interface LoginDependencies {
   sleep?: (ms: number) => Promise<void>;
   /** How often `login_complete` polls the approval status (default 1000 ms, minimum 10 ms). */
   pollIntervalMs?: number;
+  /** Called once with the approval (human) code as soon as the device-approval request is created, so a delivery mechanism can show it before the wait. */
+  onApprovalRequested?: (humanId: string) => void;
 }

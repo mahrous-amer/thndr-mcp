@@ -13,6 +13,7 @@ import { GetNotifications } from './application/engagement/queries/get-notificat
 import { GetWatchlist } from './application/engagement/queries/get-watchlist';
 import { GetWatchlists } from './application/engagement/queries/get-watchlists';
 import { CompleteLogin } from './application/identity/commands/complete-login';
+import { ImportFirebaseToken } from './application/identity/commands/import-firebase-token';
 import { ImportSession } from './application/identity/commands/import-session';
 import { Logout } from './application/identity/commands/logout';
 import { RequestDeviceApproval } from './application/identity/commands/request-device-approval';
@@ -83,6 +84,8 @@ export interface CompositionOverrides {
   clock?: Clock;
   logger?: Logger;
   identity?: (persistence: Persistence) => IdentityProvider;
+  /** Shows the device-approval code as soon as a login request is created (before waiting for the approval). */
+  onApprovalRequested?: (humanId: string) => void;
 }
 
 /**
@@ -127,6 +130,7 @@ export function compose(config: AppConfig, overrides: CompositionOverrides = {})
     flow: new FileLoginFlowRepository(sessionFile),
     clock,
     deviceName: config.deviceName,
+    onApprovalRequested: overrides.onApprovalRequested,
   };
 
   // Market Data
@@ -168,6 +172,7 @@ export function compose(config: AppConfig, overrides: CompositionOverrides = {})
     new RequestDeviceApproval(login),
     new CompleteLogin(login),
     new ImportSession(login),
+    new ImportFirebaseToken(login),
     new Logout(login),
     new SearchInstruments(market),
     new GetInstrumentDetails(market),
