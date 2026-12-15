@@ -1028,6 +1028,13 @@ Percent keys (`_%` and growth rates) are already in percent.
    A second deviation: when the sector batch has no entry for the company itself, its single-company statements are
    used (ThndrX uses `{}` and shows nothing). The per-share section (EPS from net income / listed shares, BVPS) has no
    sector figures or rating in ThndrX and is not part of the comparison.
+   A third deviation (ADR 0023): ThndrX divides the EGP price straight by a company's financials even when the
+   company reports in another currency (e.g. `ORAS` reports in USD, giving a nonsense P/E ~1510). Our adapter
+   converts each company's valuation price into its own reporting currency first, using Thndr's `USD/EGP` market
+   indicator (EGP per 1 USD), so the price-based multiples are meaningful and one cross-currency company does not
+   skew the sector sample. The rate is loaded only when some company reports in a currency other than it trades in;
+   a known mismatch that cannot be reconciled (no rate, or a non-EGP↔USD pair) omits the price-based multiples. Each
+   conversion or omission is called out in `notes`.
 3. For each metric, the sector sample keeps only truthy values (zero and missing values are dropped). The statistics
    are the median (the mean of the two middle values for an even count), the minimum and the maximum.
 4. The percentile of the company's value in the ascending sample: `rank` = 1 + the count of values below it, `ties` =

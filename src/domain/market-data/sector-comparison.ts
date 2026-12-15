@@ -117,11 +117,15 @@ export function comparisonValues(
 ): Record<string, number | null> {
   const last = (key: string) => latestValue(statements, key);
   const v = valuation(statements, market);
+  // Null market cap (no price, or a price omitted for a cross-currency company — ADR 0023) makes the firm value
+  // null, so FCF yield is omitted with the other price-based multiples rather than computed on net debt alone.
   const firmValue =
-    (v.marketCap ?? 0) +
-    (last('total_debt') ?? 0) -
-    (last('total_cash_and_cash_equivalents') ?? 0) -
-    (last('st_investments') ?? 0);
+    v.marketCap === null
+      ? null
+      : v.marketCap +
+        (last('total_debt') ?? 0) -
+        (last('total_cash_and_cash_equivalents') ?? 0) -
+        (last('st_investments') ?? 0);
   const percent = (value: number | null) => (value === null ? null : value * 100);
   return {
     netDebtTotalEquity: last('net_debt_total_equity'),

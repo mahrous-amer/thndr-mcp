@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Candle } from '../../../domain/market-data/candle';
+import { priceInReportingCurrency } from '../../../domain/market-data/currency-conversion';
 import {
   DEFAULT_FINANCIAL_METRICS,
   FINANCIAL_MODES,
@@ -22,6 +23,7 @@ import {
 } from '../../../domain/market-data/sector-comparison';
 import { roundTo } from '../../../domain/shared-kernel/guards';
 import { type Market, parseMarket } from '../../../domain/shared-kernel/market';
+import { type Currency, isCurrency } from '../../../domain/shared-kernel/money';
 import { FeatureDisabledError, UpstreamError } from '../../errors';
 import { marketInput, symbolInput } from '../../inputs';
 import { requireMarketFeature } from '../../market-features';
@@ -230,14 +232,44 @@ export class GetFinancials extends Query<typeof input, FinancialsView> {
         ],
       };
     }
-    const members: SectorMember[] = peers.flatMap((q) => {
+    // `financials` is Egypt-only, so every company here — the subject and all its peers — trades in EGP; the
+    // subject's trading currency therefore applies to the whole sector. Revisit per company if this ever widens
+    // to a mixed-currency market.
+    const tradingCurrency = quote.currency;
+    const reportingOf = (statements: FinancialStatements): Currency | null =>
+      statements.currency !== null && isCurrency(statements.currency) ? statements.currency : null;
+    const differsOf = (statements: FinancialStatements): boolean => {
+      const reporting = reportingOf(statements);
+      return tradingCurrency !== null && reporting !== null && reporting !== tradingCurrency;
+    };
+
+    const candidates = peers.flatMap((q) => {
       const statements = batch.get(q.ticker.value);
-      return statements ? [{ statements, market: figures(q) }] : [];
+      return statements ? [{ quote: q, statements }] : [];
     });
-    const statements = batch.get(quote.ticker.value) ?? own;
+    const companyStatements = batch.get(quote.ticker.value) ?? own;
+
+    // Value every company in its own reporting currency so price-based multiples divide money by money of the
+    // same currency (ADR 0023). ThndrX divides the EGP price straight by a reporting-currency figure; we
+    // convert the price first, with Thndr's own USD/EGP indicator — fetched only when some company reports in
+    // a currency other than it trades in, so an all-EGP sector keeps today's behaviour and makes no extra call.
+    const rate =
+      differsOf(companyStatements) || candidates.some((c) => differsOf(c.statements))
+        ? await this.usdEgpRate(market)
+        : null;
+    const toReporting = (value: number | null, statements: FinancialStatements): number | null =>
+      priceInReportingCurrency(value, tradingCurrency, reportingOf(statements), rate);
+
+    const members: SectorMember[] = candidates.map(({ quote: q, statements }) => ({
+      statements,
+      market: { ...figures(q), price: toReporting(q.last, statements) },
+    }));
     const candles = await this.valuationCandles(instrument, mode);
-    const price = valuationPrice(statements, candles ?? [], quote.last);
-    const company: SectorMember = { statements, market: { ...figures(quote), price: price.price } };
+    const price = valuationPrice(companyStatements, candles ?? [], quote.last);
+    const company: SectorMember = {
+      statements: companyStatements,
+      market: { ...figures(quote), price: toReporting(price.price, companyStatements) },
+    };
     const result = compareWithSector(company, members, mode);
     const notes: string[] = [];
     if (sector.toLowerCase().includes('banks'))
@@ -249,6 +281,21 @@ export class GetFinancials extends Query<typeof input, FinancialsView> {
         'Thndr’s daily candles could not be loaded, so the company’s valuation multiples use the current price (as ThndrX does then).',
       );
     else if (price.reason) notes.push(CURRENT_PRICE_NOTES[price.reason]);
+    if (differsOf(companyStatements))
+      notes.push(
+        rate === null
+          ? `${quote.ticker.value} reports in ${reportingOf(companyStatements)} but trades in ${tradingCurrency}; its price-based valuation multiples are omitted because the USD/EGP rate was unavailable.`
+          : `${quote.ticker.value} reports in ${reportingOf(companyStatements)} but trades in ${tradingCurrency}; its price-based valuation multiples are computed on a price converted to ${reportingOf(companyStatements)} at USD/EGP ${roundTo(rate, 4)} — a deliberate deviation from ThndrX, which does not convert.`,
+      );
+    const convertedPeers = candidates.filter(
+      (c) => c.quote.ticker.value !== quote.ticker.value && differsOf(c.statements),
+    ).length;
+    if (convertedPeers > 0)
+      notes.push(
+        rate === null
+          ? `${convertedPeers} sector peer${convertedPeers > 1 ? 's' : ''} reporting in another currency ${convertedPeers > 1 ? 'were' : 'was'} omitted from the price-based comparison (USD/EGP rate unavailable).`
+          : `${convertedPeers} sector peer${convertedPeers > 1 ? 's' : ''} reporting in another currency ${convertedPeers > 1 ? 'were' : 'was'} converted at USD/EGP ${roundTo(rate, 4)} for the price-based comparison.`,
+      );
     const priceBased = new Set(COMPARISON_METRICS.filter((d) => d.priceBased).map((d) => d.key));
     return {
       sectorComparison: {
@@ -270,6 +317,18 @@ export class GetFinancials extends Query<typeof input, FinancialsView> {
       },
       ...(notes.length ? { notes } : {}),
     };
+  }
+
+  /** Thndr's USD/EGP rate (EGP per 1 USD) from the market indicators; null when it is missing or Thndr fails. */
+  private async usdEgpRate(market: Market): Promise<number | null> {
+    try {
+      const indicators = await this.deps.repository.getMarketIndicators(market);
+      const rate = indicators.find((q) => q.ticker.value === 'USD-EGP')?.last ?? null;
+      return rate !== null && rate > 0 ? rate : null;
+    } catch (error) {
+      if (error instanceof UpstreamError || error instanceof FeatureDisabledError) return null;
+      throw error;
+    }
   }
 
   /** The daily candles ThndrX loads to price the company (3 years, 8 for `yoy`); null when Thndr fails. */

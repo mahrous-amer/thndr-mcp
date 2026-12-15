@@ -360,7 +360,10 @@ Thndr account holder. Both run the same use-case class through `runAndPresent`
   at the current price (`valuationPrice.basis: "currentPrice"`, as ThndrX does) with a note. Candles that do not
   reach back to the period end (Thndr serves about 5 years; only a company whose latest period ended earlier) →
   current price with a note, where ThndrX leaves the multiples empty. Banks: compared the same way, with a note
-  that ThndrX does not show this panel for banks. Common errors.
+  that ThndrX does not show this panel for banks. A company that reports in a currency other than it trades in
+  (e.g. `ORAS` reports in USD, trades in EGP) → its valuation price is converted into its reporting currency with
+  Thndr's `USD/EGP` indicator before the price-based multiples are computed (ADR 0023; a deviation from ThndrX,
+  which does not), with a note; if the rate is unavailable the price-based multiples are omitted. Common errors.
 - **Output:** `ticker`, `name`, `currency`, `mode`, `basis` (what the periods mean), `latestPeriod`, `units`,
   `metrics` (`{<key>: {latest: {period, value}, series: [{period, value}]}}`), `unavailable?`, `availableMetrics`,
   and with `compareToSector` `sectorComparison` (`sector`, `companies`, `companiesWithData`, `method`,

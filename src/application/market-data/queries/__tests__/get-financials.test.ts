@@ -9,7 +9,7 @@ import {
 } from '../../../../__tests__/support/fake-market-data';
 import { FakeResearchRepository, someFinancials } from '../../../../__tests__/support/fake-research';
 import { FeatureDisabledError, NotAuthenticatedError, UpstreamError } from '../../../errors';
-import { GetFinancials } from '../get-financials';
+import { type FinancialsView, GetFinancials } from '../get-financials';
 
 const comi = () =>
   someFinancials({
@@ -357,6 +357,197 @@ describe('GetFinancials', () => {
     it('says so when the instrument is missing from the market snapshot', async () => {
       const out = await new GetFinancials(setup()).run({ symbol: 'COMI', compareToSector: true });
       expect(out.sectorComparison).toBeNull();
+    });
+  });
+
+  describe('currency conversion (deviation from ThndrX)', () => {
+    const NOW = new Date('2026-10-06T10:00:00Z');
+    // TTM Q2 26 ends 2026-06-30: a close on that day prices the company at its period end.
+    const periodEndBar = (close: number) =>
+      aCandle({ time: new Date('2026-06-30T00:00:00Z'), close, high: close, low: close });
+    const pe = (out: FinancialsView) => out.sectorComparison?.metrics.find((m) => m.key === 'pe');
+    const fcfy = (out: FinancialsView) =>
+      out.sectorComparison?.metrics.find((m) => m.key === 'freeCashFlowYield');
+
+    // ORAS reports in USD but trades in EGP; SWDY (a sector peer) reports in EGP. Both trade at EGP prices.
+    function fxSector(rate: number | null = 58) {
+      const research = new FakeResearchRepository();
+      research.financials = {
+        ORAS: someFinancials(
+          {
+            eps: [['TTM Q2 26', 2]],
+            'roe_%': [['TTM Q2 26', 22]],
+            fcff: [['TTM Q2 26', 100]],
+            total_debt: [['TTM Q2 26', 500]],
+            total_cash_and_cash_equivalents: [['TTM Q2 26', 100]],
+          },
+          'ttm',
+          'USD',
+        ),
+        SWDY: someFinancials({ eps: [['TTM Q2 26', 5]], 'roe_%': [['TTM Q2 26', 15]] }, 'ttm', 'EGP'),
+      };
+      const repository = new FakeMarketDataRepository({
+        instruments: [
+          anInstrument({ ticker: 'ORAS', sector: 'Construction' }),
+          anInstrument({ ticker: 'SWDY', sector: 'Construction' }),
+        ],
+        quotes: {
+          egypt: [
+            aQuote({ ticker: 'ORAS', last: 580, listedShares: 100, sector: 'Construction', currency: 'EGP' }),
+            aQuote({ ticker: 'SWDY', last: 50, listedShares: 100, sector: 'Construction', currency: 'EGP' }),
+          ],
+        },
+      });
+      repository.candles = [periodEndBar(580)];
+      if (rate !== null)
+        repository.indicators = {
+          egypt: [
+            aQuote({ ticker: 'USD-EGP', last: rate, sector: null, listedShares: null, currency: null }),
+          ],
+        };
+      return setupMarketData(repository, NOW, research);
+    }
+
+    it('converts a USD reporter’s valuation price to USD, so P/E is meaningful (580 EGP ÷ 58 ÷ 2 = 5, not 290)', async () => {
+      const deps = fxSector(58);
+      const out = await new GetFinancials(deps).run({ symbol: 'ORAS', compareToSector: true });
+      expect(pe(out)).toMatchObject({ value: 5 });
+      // FCF yield is also price-based: EV = marketCap (100 × 10 USD) + debt 500 − cash 100 = 1400; 100/1400 × 100.
+      expect(fcfy(out)?.value).toBeCloseTo(7.1429, 3);
+      expect(deps.repository.calls.getMarketIndicators).toEqual(['egypt']);
+      expect(out.notes).toEqual(expect.arrayContaining([expect.stringContaining('ORAS')]));
+      expect(out.notes?.join(' ')).toContain('USD/EGP');
+      expect(out.notes?.join(' ')).toContain('58');
+    });
+
+    it('omits the USD reporter’s price-based multiples when the USD/EGP rate is unavailable', async () => {
+      const deps = fxSector(null); // no USD/EGP indicator
+      const out = await new GetFinancials(deps).run({ symbol: 'ORAS', compareToSector: true });
+      expect(pe(out)?.value).toBeNull();
+      // Every price-based multiple is omitted, FCF yield included (not computed on net-debt-only EV).
+      expect(fcfy(out)?.value).toBeNull();
+      expect(deps.repository.calls.getMarketIndicators).toEqual(['egypt']);
+      expect(out.notes?.join(' ')).toContain('ORAS');
+      expect(out.notes?.join(' ')).toContain('omitted');
+      // Non-price metrics are unaffected by the currency mismatch.
+      expect(out.sectorComparison?.metrics.find((m) => m.key === 'roe')).toMatchObject({ value: 22 });
+    });
+
+    it('does not fetch the USD/EGP rate for an all-EGP sector (no behaviour change)', async () => {
+      const research = new FakeResearchRepository();
+      research.financials = {
+        COMI: someFinancials({ eps: [['TTM Q2 26', 2]] }, 'ttm', 'EGP'),
+        ADIB: someFinancials({ eps: [['TTM Q2 26', 1]] }, 'ttm', 'EGP'),
+      };
+      const repository = new FakeMarketDataRepository({
+        instruments: [anInstrument({ ticker: 'COMI' })],
+        quotes: {
+          egypt: [
+            aQuote({ ticker: 'COMI', last: 10, listedShares: 100 }),
+            aQuote({ ticker: 'ADIB', last: 10, listedShares: 100 }),
+          ],
+        },
+      });
+      repository.candles = [periodEndBar(15)];
+      const deps = setupMarketData(repository, NOW, research);
+      const out = await new GetFinancials(deps).run({ symbol: 'COMI', compareToSector: true });
+      expect(deps.repository.calls.getMarketIndicators).toHaveLength(0);
+      expect(pe(out)).toMatchObject({ value: 7.5 }); // 15 / 2, no conversion
+    });
+
+    it('notes sector peers reporting in another currency, leaving an EGP subject unchanged', async () => {
+      const deps = fxSector(58);
+      // SWDY reports in EGP, so the subject is not converted; ORAS (a peer) is.
+      const out = await new GetFinancials(deps).run({ symbol: 'SWDY', compareToSector: true });
+      expect(out.notes?.join(' ')).toContain('1 sector peer');
+      expect(out.notes?.join(' ')).toContain('converted at USD/EGP 58');
+      expect(out.notes?.join(' ')).not.toContain('SWDY reports in');
+    });
+
+    it('omits the multiples when the USD/EGP rate request fails upstream', async () => {
+      const deps = fxSector(58);
+      deps.repository.failures.getMarketIndicators = new UpstreamError('Thndr API error 500', 500);
+      const out = await new GetFinancials(deps).run({ symbol: 'ORAS', compareToSector: true });
+      expect(pe(out)?.value).toBeNull();
+      expect(out.notes?.join(' ')).toContain('omitted');
+    });
+
+    it('propagates a non-upstream error from the rate request', async () => {
+      const deps = fxSector(58);
+      deps.repository.failures.getMarketIndicators = new NotAuthenticatedError();
+      await expect(
+        new GetFinancials(deps).run({ symbol: 'ORAS', compareToSector: true }),
+      ).rejects.toMatchObject({ code: 'NOT_AUTHENTICATED' });
+    });
+
+    it('does not convert (or fetch a rate for) a company whose reporting currency is unknown', async () => {
+      const research = new FakeResearchRepository();
+      research.financials = {
+        COMI: someFinancials({ eps: [['TTM Q2 26', 2]] }, 'ttm', null), // currency unknown
+        ADIB: someFinancials({ eps: [['TTM Q2 26', 1]] }, 'ttm', 'EGP'),
+      };
+      const repository = new FakeMarketDataRepository({
+        instruments: [anInstrument({ ticker: 'COMI' })],
+        quotes: {
+          egypt: [
+            aQuote({ ticker: 'COMI', last: 10, listedShares: 100 }),
+            aQuote({ ticker: 'ADIB', last: 10, listedShares: 100 }),
+          ],
+        },
+      });
+      repository.candles = [periodEndBar(15)];
+      const deps = setupMarketData(repository, NOW, research);
+      const out = await new GetFinancials(deps).run({ symbol: 'COMI', compareToSector: true });
+      expect(deps.repository.calls.getMarketIndicators).toHaveLength(0);
+      expect(pe(out)).toMatchObject({ value: 7.5 }); // 15 / 2, no conversion
+      expect(out.notes?.join(' ') ?? '').not.toContain('USD/EGP');
+    });
+
+    // An EGP subject (SWDY) with two USD-reporting peers, to exercise the plural peer note both ways.
+    function usdPeerSector(rate: number | null) {
+      const research = new FakeResearchRepository();
+      research.financials = {
+        SWDY: someFinancials({ eps: [['TTM Q2 26', 5]] }, 'ttm', 'EGP'),
+        ORAS: someFinancials({ eps: [['TTM Q2 26', 2]] }, 'ttm', 'USD'),
+        OCDI: someFinancials({ eps: [['TTM Q2 26', 3]] }, 'ttm', 'USD'),
+      };
+      const repository = new FakeMarketDataRepository({
+        instruments: [anInstrument({ ticker: 'SWDY', sector: 'Construction' })],
+        quotes: {
+          egypt: [
+            aQuote({ ticker: 'SWDY', last: 50, listedShares: 100, sector: 'Construction' }),
+            aQuote({ ticker: 'ORAS', last: 580, listedShares: 100, sector: 'Construction' }),
+            aQuote({ ticker: 'OCDI', last: 90, listedShares: 100, sector: 'Construction' }),
+          ],
+        },
+      });
+      repository.candles = [periodEndBar(50)];
+      if (rate !== null)
+        repository.indicators = {
+          egypt: [
+            aQuote({ ticker: 'USD-EGP', last: rate, sector: null, listedShares: null, currency: null }),
+          ],
+        };
+      return setupMarketData(repository, NOW, research);
+    }
+
+    it('notes multiple peers omitted when they report in another currency and the rate is unavailable', async () => {
+      const out = await new GetFinancials(usdPeerSector(null)).run({ symbol: 'SWDY', compareToSector: true });
+      expect(out.notes?.join(' ')).toContain('2 sector peers');
+      expect(out.notes?.join(' ')).toContain('were omitted');
+    });
+
+    it('notes multiple peers converted when they report in another currency and a rate is available', async () => {
+      const out = await new GetFinancials(usdPeerSector(58)).run({ symbol: 'SWDY', compareToSector: true });
+      expect(out.notes?.join(' ')).toContain('2 sector peers');
+      expect(out.notes?.join(' ')).toContain('were converted at USD/EGP 58');
+    });
+
+    it('notes a single peer omitted (singular) when the rate is unavailable', async () => {
+      // fxSector(null): EGP subject SWDY with one USD peer (ORAS) and no USD/EGP indicator.
+      const out = await new GetFinancials(fxSector(null)).run({ symbol: 'SWDY', compareToSector: true });
+      expect(out.notes?.join(' ')).toContain('1 sector peer ');
+      expect(out.notes?.join(' ')).toContain('was omitted');
     });
   });
 });
