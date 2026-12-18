@@ -41,6 +41,11 @@ describe('financials translators', () => {
     expect(toFinancialStatements({ currency: '' }, 'yoy').currency).toBeNull();
   });
 
+  it('normalises the reporting-currency code to upper case (so “usd” is recognised downstream)', () => {
+    expect(toFinancialStatements({ currency: 'usd' }, 'ttm').currency).toBe('USD');
+    expect(toFinancialStatements({ currency: ' egp ' }, 'ttm').currency).toBe('EGP');
+  });
+
   it('maps a batch keyed by symbol and drops companies without series', () => {
     const batch = toFinancialsBatch(
       {

@@ -327,7 +327,7 @@ describe('ThndrMarketDataRepository', () => {
   });
 
   describe('getMarketIndicators', () => {
-    it('requests 100 indicators with feed details and maps them to quotes', async () => {
+    it('requests 100 indicators with feed details and the USD/EGP rate, and maps them to quotes', async () => {
       const { fetch, gateway } = setup(() =>
         json({
           results: [
@@ -344,7 +344,7 @@ describe('ThndrMarketDataRepository', () => {
       );
       const out = await gateway.getMarketIndicators('egypt');
       expect(fetch.calls[0]!.url).toBe(
-        `${API}/assets-service/assets/market-indicators?market=egypt&page_count=100&include_feed=true&feed_detail=true`,
+        `${API}/assets-service/assets/market-indicators?market=egypt&page_count=100&include_usd_rate=true&include_feed=true&feed_detail=true`,
       );
       expect(out.map((q) => [q.ticker.value, q.last, q.changePercent, q.previousClose])).toEqual([
         ['EGX30', 30000, 1.2, 29640],

@@ -1029,12 +1029,15 @@ Percent keys (`_%` and growth rates) are already in percent.
    used (ThndrX uses `{}` and shows nothing). The per-share section (EPS from net income / listed shares, BVPS) has no
    sector figures or rating in ThndrX and is not part of the comparison.
    A third deviation (ADR 0023): ThndrX divides the EGP price straight by a company's financials even when the
-   company reports in another currency (e.g. `ORAS` reports in USD, giving a nonsense P/E ~1510). Our adapter
+   company reports in another currency (e.g. `ORAS` reports in USD, giving a nonsense P/E ~350 vs a real ~6.4). Our adapter
    converts each company's valuation price into its own reporting currency first, using Thndr's `USD/EGP` market
-   indicator (EGP per 1 USD), so the price-based multiples are meaningful and one cross-currency company does not
-   skew the sector sample. The rate is loaded only when some company reports in a currency other than it trades in;
-   a known mismatch that cannot be reconciled (no rate, or a non-EGP↔USD pair) omits the price-based multiples. Each
-   conversion or omission is called out in `notes`.
+   indicator (EGP per 1 USD, requested with `include_usd_rate=true` as ThndrX does), so the price-based multiples
+   are meaningful and one cross-currency company does not skew the sector sample. Each company is reconciled
+   against **its own** trading currency, so a peer that both trades and reports in USD is left unconverted. The
+   rate is loaded only when some company forms the EGP↔USD pair; a mismatch that cannot be reconciled (no rate, a
+   non-EGP↔USD pair such as `AED`, or a reporting code we do not model such as `EUR`) omits that company's
+   price-based multiples rather than show nonsense. The rate used is the indicator's current value, which may
+   differ from the valuation price's period-end date. Each conversion or omission is called out in `notes`.
 3. For each metric, the sector sample keeps only truthy values (zero and missing values are dropped). The statistics
    are the median (the mean of the two middle values for an even count), the minimum and the maximum.
 4. The percentile of the company's value in the ascending sample: `rank` = 1 + the count of values below it, `ties` =

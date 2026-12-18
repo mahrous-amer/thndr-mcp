@@ -161,7 +161,9 @@ export class ThndrMarketDataRepository implements MarketDataRepository {
 
   async getMarketIndicators(market: Market): Promise<Quote[]> {
     const data = await this.api.get<MarketIndicatorsResponseDto>('/assets-service/assets/market-indicators', {
-      query: { market: instrumentMarket(market), page_count: 100, ...FEED },
+      // `include_usd_rate=true` as ThndrX sends it, so the response always carries the USD/EGP row the
+      // valuation layer needs to reconcile cross-currency reporters (ADR 0023).
+      query: { market: instrumentMarket(market), page_count: 100, include_usd_rate: true, ...FEED },
     });
     return mapRows(data?.results, indicatorToQuote);
   }

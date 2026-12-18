@@ -549,5 +549,93 @@ describe('GetFinancials', () => {
       expect(out.notes?.join(' ')).toContain('1 sector peer ');
       expect(out.notes?.join(' ')).toContain('was omitted');
     });
+
+    it('values each peer in its OWN trading currency, not the subject’s', async () => {
+      // OCDI both trades and reports in USD, so it needs no conversion: P/E = 30 / 2 = 15. The old code converted
+      // every peer with the subject's (EGP) currency, dividing OCDI's USD price by the rate (P/E ≈ 0.26).
+      const research = new FakeResearchRepository();
+      research.financials = {
+        SWDY: someFinancials({ eps: [['TTM Q2 26', 5]] }, 'ttm', 'EGP'),
+        OCDI: someFinancials({ eps: [['TTM Q2 26', 2]] }, 'ttm', 'USD'),
+      };
+      const repository = new FakeMarketDataRepository({
+        instruments: [anInstrument({ ticker: 'SWDY', sector: 'Construction' })],
+        quotes: {
+          egypt: [
+            aQuote({ ticker: 'SWDY', last: 50, listedShares: 100, sector: 'Construction', currency: 'EGP' }),
+            aQuote({ ticker: 'OCDI', last: 30, listedShares: 100, sector: 'Construction', currency: 'USD' }),
+          ],
+        },
+      });
+      repository.candles = [periodEndBar(50)];
+      repository.indicators = {
+        egypt: [aQuote({ ticker: 'USD-EGP', last: 58, sector: null, listedShares: null, currency: null })],
+      };
+      const deps = setupMarketData(repository, NOW, research);
+      const out = await new GetFinancials(deps).run({ symbol: 'SWDY', compareToSector: true });
+      // Sector P/E over {SWDY 10, OCDI 15}: max is OCDI's correct 15, not 10 (which it would be if OCDI collapsed).
+      expect(pe(out)?.max).toBe(15);
+      // No company forms the EGP↔USD pair, so the rate is never fetched — even though an indicator is present.
+      expect(deps.repository.calls.getMarketIndicators).toHaveLength(0);
+      expect(out.notes?.join(' ') ?? '').not.toContain('converted');
+    });
+
+    it('omits an AED reporter and says the pair cannot be reconciled (not “converted”)', async () => {
+      // EFIH reports in AED but trades in EGP — a pair the USD/EGP indicator cannot reconcile.
+      const research = new FakeResearchRepository();
+      research.financials = {
+        EFIH: someFinancials({ eps: [['TTM Q2 26', 2]], 'roe_%': [['TTM Q2 26', 20]] }, 'ttm', 'AED'),
+        SWDY: someFinancials({ eps: [['TTM Q2 26', 5]] }, 'ttm', 'EGP'),
+      };
+      const repository = new FakeMarketDataRepository({
+        instruments: [
+          anInstrument({ ticker: 'EFIH', sector: 'Construction' }),
+          anInstrument({ ticker: 'SWDY', sector: 'Construction' }),
+        ],
+        quotes: {
+          egypt: [
+            aQuote({ ticker: 'EFIH', last: 580, listedShares: 100, sector: 'Construction', currency: 'EGP' }),
+            aQuote({ ticker: 'SWDY', last: 50, listedShares: 100, sector: 'Construction', currency: 'EGP' }),
+          ],
+        },
+      });
+      repository.candles = [periodEndBar(580)];
+      repository.indicators = {
+        egypt: [aQuote({ ticker: 'USD-EGP', last: 58, sector: null, listedShares: null, currency: null })],
+      };
+      const deps = setupMarketData(repository, NOW, research);
+      const out = await new GetFinancials(deps).run({ symbol: 'EFIH', compareToSector: true });
+      expect(pe(out)?.value).toBeNull();
+      expect(out.notes?.join(' ')).toContain('EFIH');
+      expect(out.notes?.join(' ')).toContain('cannot be reconciled');
+      expect(out.notes?.join(' ') ?? '').not.toContain('converted to AED');
+      // AED is not the EGP↔USD pair, so no rate is fetched even though an indicator exists.
+      expect(deps.repository.calls.getMarketIndicators).toHaveLength(0);
+      // Non-price metrics are unaffected.
+      expect(out.sectorComparison?.metrics.find((m) => m.key === 'roe')).toMatchObject({ value: 20 });
+    });
+
+    it('omits (never silently uses) a reporting currency it does not model, e.g. EUR', async () => {
+      const research = new FakeResearchRepository();
+      research.financials = {
+        EFIH: someFinancials({ eps: [['TTM Q2 26', 2]] }, 'ttm', 'EUR'),
+        SWDY: someFinancials({ eps: [['TTM Q2 26', 5]] }, 'ttm', 'EGP'),
+      };
+      const repository = new FakeMarketDataRepository({
+        instruments: [anInstrument({ ticker: 'EFIH', sector: 'Construction' })],
+        quotes: {
+          egypt: [
+            aQuote({ ticker: 'EFIH', last: 580, listedShares: 100, sector: 'Construction', currency: 'EGP' }),
+            aQuote({ ticker: 'SWDY', last: 50, listedShares: 100, sector: 'Construction', currency: 'EGP' }),
+          ],
+        },
+      });
+      repository.candles = [periodEndBar(580)];
+      const deps = setupMarketData(repository, NOW, research);
+      const out = await new GetFinancials(deps).run({ symbol: 'EFIH', compareToSector: true });
+      expect(pe(out)?.value).toBeNull();
+      expect(out.notes?.join(' ')).toContain('cannot be reconciled');
+      expect(deps.repository.calls.getMarketIndicators).toHaveLength(0);
+    });
   });
 });

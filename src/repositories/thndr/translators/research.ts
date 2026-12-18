@@ -44,7 +44,14 @@ export function toFinancialStatements(
         .map((p) => ({ period: p.period as string, value: toNumber(p.value) }));
     }
   }
-  return createFinancialStatements({ currency: isRecord(dto) ? text(dto.currency) : null, mode, series });
+  // Normalise the reporting-currency code (upper case, trimmed) so e.g. "usd" is recognised as USD downstream;
+  // an unrecognised code is still left as-is for the valuation layer to treat as unreconcilable (ADR 0023).
+  const currency = isRecord(dto) ? text(dto.currency) : null;
+  return createFinancialStatements({
+    currency: currency === null ? null : currency.trim().toUpperCase(),
+    mode,
+    series,
+  });
 }
 
 /** Maps a batch `/financials?symbols=` payload keyed by symbol; entries without any series are dropped. */

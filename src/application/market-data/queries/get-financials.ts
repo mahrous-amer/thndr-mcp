@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import type { Candle } from '../../../domain/market-data/candle';
-import { priceInReportingCurrency } from '../../../domain/market-data/currency-conversion';
+import {
+  conversionOutcome,
+  needsUsdEgpRate,
+  priceInReportingCurrency,
+} from '../../../domain/market-data/currency-conversion';
 import {
   DEFAULT_FINANCIAL_METRICS,
   FINANCIAL_MODES,
@@ -23,7 +27,6 @@ import {
 } from '../../../domain/market-data/sector-comparison';
 import { roundTo } from '../../../domain/shared-kernel/guards';
 import { type Market, parseMarket } from '../../../domain/shared-kernel/market';
-import { type Currency, isCurrency } from '../../../domain/shared-kernel/money';
 import { FeatureDisabledError, UpstreamError } from '../../errors';
 import { marketInput, symbolInput } from '../../inputs';
 import { requireMarketFeature } from '../../market-features';
@@ -232,17 +235,6 @@ export class GetFinancials extends Query<typeof input, FinancialsView> {
         ],
       };
     }
-    // `financials` is Egypt-only, so every company here — the subject and all its peers — trades in EGP; the
-    // subject's trading currency therefore applies to the whole sector. Revisit per company if this ever widens
-    // to a mixed-currency market.
-    const tradingCurrency = quote.currency;
-    const reportingOf = (statements: FinancialStatements): Currency | null =>
-      statements.currency !== null && isCurrency(statements.currency) ? statements.currency : null;
-    const differsOf = (statements: FinancialStatements): boolean => {
-      const reporting = reportingOf(statements);
-      return tradingCurrency !== null && reporting !== null && reporting !== tradingCurrency;
-    };
-
     const candidates = peers.flatMap((q) => {
       const statements = batch.get(q.ticker.value);
       return statements ? [{ quote: q, statements }] : [];
@@ -250,25 +242,26 @@ export class GetFinancials extends Query<typeof input, FinancialsView> {
     const companyStatements = batch.get(quote.ticker.value) ?? own;
 
     // Value every company in its own reporting currency so price-based multiples divide money by money of the
-    // same currency (ADR 0023). ThndrX divides the EGP price straight by a reporting-currency figure; we
-    // convert the price first, with Thndr's own USD/EGP indicator — fetched only when some company reports in
-    // a currency other than it trades in, so an all-EGP sector keeps today's behaviour and makes no extra call.
-    const rate =
-      differsOf(companyStatements) || candidates.some((c) => differsOf(c.statements))
-        ? await this.usdEgpRate(market)
-        : null;
-    const toReporting = (value: number | null, statements: FinancialStatements): number | null =>
-      priceInReportingCurrency(value, tradingCurrency, reportingOf(statements), rate);
+    // same currency (ADR 0023). ThndrX divides the EGP price straight by a reporting-currency figure; we convert
+    // the price first with Thndr's own USD/EGP indicator — each company by its OWN trading currency, and the
+    // rate fetched only when some company forms the EGP↔USD pair, so an all-EGP sector keeps today's behaviour
+    // and makes no extra call. A currency pair we cannot reconcile omits that company's multiples (with a note).
+    const needsRate =
+      needsUsdEgpRate(quote.currency, companyStatements.currency) ||
+      candidates.some((c) => needsUsdEgpRate(c.quote.currency, c.statements.currency));
+    const rate = needsRate ? await this.usdEgpRate(market) : null;
+    const valued = (value: number | null, q: Quote, statements: FinancialStatements): number | null =>
+      priceInReportingCurrency(value, q.currency, statements.currency, rate);
 
     const members: SectorMember[] = candidates.map(({ quote: q, statements }) => ({
       statements,
-      market: { ...figures(q), price: toReporting(q.last, statements) },
+      market: { ...figures(q), price: valued(q.last, q, statements) },
     }));
     const candles = await this.valuationCandles(instrument, mode);
     const price = valuationPrice(companyStatements, candles ?? [], quote.last);
     const company: SectorMember = {
       statements: companyStatements,
-      market: { ...figures(quote), price: toReporting(price.price, companyStatements) },
+      market: { ...figures(quote), price: valued(price.price, quote, companyStatements) },
     };
     const result = compareWithSector(company, members, mode);
     const notes: string[] = [];
@@ -281,20 +274,32 @@ export class GetFinancials extends Query<typeof input, FinancialsView> {
         'Thndr’s daily candles could not be loaded, so the company’s valuation multiples use the current price (as ThndrX does then).',
       );
     else if (price.reason) notes.push(CURRENT_PRICE_NOTES[price.reason]);
-    if (differsOf(companyStatements))
+    // Build the currency notes from each company's actual outcome (converted / omitted), not from whether a rate
+    // was fetched — a company reporting in a currency we cannot reconcile is omitted even when a rate is on hand.
+    const rateText = rate === null ? null : roundTo(rate, 4);
+    const companyOutcome = conversionOutcome(quote.currency, companyStatements.currency, rate);
+    if (companyOutcome === 'converted')
       notes.push(
-        rate === null
-          ? `${quote.ticker.value} reports in ${reportingOf(companyStatements)} but trades in ${tradingCurrency}; its price-based valuation multiples are omitted because the USD/EGP rate was unavailable.`
-          : `${quote.ticker.value} reports in ${reportingOf(companyStatements)} but trades in ${tradingCurrency}; its price-based valuation multiples are computed on a price converted to ${reportingOf(companyStatements)} at USD/EGP ${roundTo(rate, 4)} — a deliberate deviation from ThndrX, which does not convert.`,
+        `${quote.ticker.value} reports in ${companyStatements.currency} but trades in ${quote.currency}; its price-based valuation multiples are computed on a price converted to ${companyStatements.currency} at USD/EGP ${rateText} — today's rate, which may differ from the valuation price's period-end date. A deliberate deviation from ThndrX, which does not convert.`,
       );
-    const convertedPeers = candidates.filter(
-      (c) => c.quote.ticker.value !== quote.ticker.value && differsOf(c.statements),
-    ).length;
+    else if (companyOutcome === 'omitted')
+      notes.push(
+        needsUsdEgpRate(quote.currency, companyStatements.currency)
+          ? `${quote.ticker.value} reports in ${companyStatements.currency} but trades in ${quote.currency}; its price-based valuation multiples are omitted because the USD/EGP rate was unavailable.`
+          : `${quote.ticker.value} reports in ${companyStatements.currency} but trades in ${quote.currency}; its price-based valuation multiples are omitted because that currency pair cannot be reconciled.`,
+      );
+    const peerOutcomes = candidates
+      .filter((c) => c.quote.ticker.value !== quote.ticker.value)
+      .map((c) => conversionOutcome(c.quote.currency, c.statements.currency, rate));
+    const convertedPeers = peerOutcomes.filter((o) => o === 'converted').length;
+    const omittedPeers = peerOutcomes.filter((o) => o === 'omitted').length;
     if (convertedPeers > 0)
       notes.push(
-        rate === null
-          ? `${convertedPeers} sector peer${convertedPeers > 1 ? 's' : ''} reporting in another currency ${convertedPeers > 1 ? 'were' : 'was'} omitted from the price-based comparison (USD/EGP rate unavailable).`
-          : `${convertedPeers} sector peer${convertedPeers > 1 ? 's' : ''} reporting in another currency ${convertedPeers > 1 ? 'were' : 'was'} converted at USD/EGP ${roundTo(rate, 4)} for the price-based comparison.`,
+        `${convertedPeers} sector peer${convertedPeers > 1 ? 's' : ''} reporting in another currency ${convertedPeers > 1 ? 'were' : 'was'} converted at USD/EGP ${rateText} for the price-based comparison.`,
+      );
+    if (omittedPeers > 0)
+      notes.push(
+        `${omittedPeers} sector peer${omittedPeers > 1 ? 's' : ''} reporting in a currency that could not be reconciled ${omittedPeers > 1 ? 'were' : 'was'} omitted from the price-based comparison.`,
       );
     const priceBased = new Set(COMPARISON_METRICS.filter((d) => d.priceBased).map((d) => d.key));
     return {
