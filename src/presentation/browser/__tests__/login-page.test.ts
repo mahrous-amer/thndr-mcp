@@ -12,6 +12,12 @@ describe('renderLoginPage', () => {
     expect(page).toContain('src: url("font.woff2") format("woff2")');
   });
 
+  it('renders the approval QR as a CSP-safe data: image, never via innerHTML', () => {
+    expect(page).toContain("img.src = 'data:image/svg+xml,' + encodeURIComponent(state.qrSvg);");
+    expect(page).toContain('container.replaceChildren(img);');
+    expect(page).not.toContain('innerHTML');
+  });
+
   it('labels itself as the unofficial thndr-mcp, not as Thndr', () => {
     expect(page).toContain('<title>thndr-mcp · Log in to Thndr</title>');
     expect(page).toContain('Unofficial community tool · not affiliated with Thndr');

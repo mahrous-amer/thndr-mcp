@@ -83,7 +83,7 @@ describe('startBrowserLogin', () => {
     expect(csp).toContain("font-src 'self';");
     expect(csp).not.toContain('http');
     expect(csp).not.toContain('*');
-    expect(csp).not.toContain('img-src');
+    expect(csp).toContain('img-src data:');
     expect(page.text).toContain(`<script nonce="${nonce}">`);
   });
 
